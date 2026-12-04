@@ -59,6 +59,19 @@ push, no rebase/squash of pushed commits).
   `src/lib/lovable-error-reporting.ts`.
 
 ## Changelog
+### 2026-12-04 — Electricity billing: disabled Generate button + noisy unit decimals
+- "Generate bill" could stay disabled after editing a bill and then switching
+  client: `invoiceNo`/`editingBillId` were not reset, so the old invoice number
+  looked like it belonged to another company. Switching client now clears edit
+  state, and duplicate-owner detection matches merged/legacy rows by company
+  name (same rule as `savePowerBill`). The server now checks every row sharing
+  an invoice number, not just the first.
+- "Units billed" showed float noise (e.g. 57.899999999) because the summary
+  summed decimal totals. `powerSummary` rounds the sum; new `formatUnits`
+  caps display at 2 decimals (stat card, bill list, previews).
+- A disabled Generate button now states why (no meters / invoice owned by
+  another client) instead of failing silently.
+
 ### 2026-11-26 — Supabase pause warning: cron trigger was never registered
 - User got a Supabase "project will be paused" email even though a keep-alive
   bot supposedly pinged daily. Investigation of the whole chain:

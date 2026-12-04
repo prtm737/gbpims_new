@@ -728,6 +728,13 @@ export function inr2(value: number, symbol = "₹"): string {
   })}`;
 }
 
+/** Meter units with at most 2 decimals — hides floating-point noise like 57.899999999. */
+export function formatUnits(value: number): string {
+  return Number(value.toFixed(2)).toLocaleString("en-IN", {
+    maximumFractionDigits: 2,
+  });
+}
+
 export function periodLabel(from: string, to: string): string {
   const fmt = (d: string) =>
     d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";

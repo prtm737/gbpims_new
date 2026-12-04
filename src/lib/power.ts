@@ -6,6 +6,7 @@ import {
   parseMeters,
   parseReadings,
   periodLabel,
+  round2,
   type Meter,
   type MeterReading,
   type Row,
@@ -129,6 +130,22 @@ export function powerClients(wb: Workbook): PowerClient[] {
     }
   }
   return merged;
+}
+
+function normalizeCompanyName(name: string | undefined): string {
+  return (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Whether a ledger row belongs to this billing client. Ids are the primary
+ * check; legacy/merged rows may have a blank or stale client_id, so fall back
+ * to the company name (the same rule the server uses before updating a bill).
+ */
+export function rowBelongsToClient(row: Row, client: PowerClient): boolean {
+  const rowId = (row["client_id"] ?? "").trim();
+  if (rowId !== "" && client.clientIds.includes(rowId)) return true;
+  const rowName = normalizeCompanyName(row["client_name"]);
+  return rowName !== "" && rowName === normalizeCompanyName(client.name);
 }
 
 export function powerBills(wb: Workbook): PowerBill[] {
@@ -275,7 +292,9 @@ export function powerSummary(wb: Workbook) {
     outstanding: bills.reduce((s, b) => s + b.balance, 0),
     collected: bills.reduce((s, b) => s + b.amountPaid, 0),
     unpaidCount: unpaid.length,
-    units: bills.reduce((s, b) => s + b.totalUnits, 0),
+    // Summing decimal meter readings accumulates float noise (57.899999999…);
+    // round the total so the UI never shows a dozen decimal places.
+    units: round2(bills.reduce((s, b) => s + b.totalUnits, 0)),
   };
 }
 

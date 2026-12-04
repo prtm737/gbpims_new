@@ -43,6 +43,7 @@ import {
   powerBills,
   powerClients,
   powerSummary,
+  rowBelongsToClient,
   type PowerBill,
   type PowerClient,
 } from "@/lib/power";
@@ -51,6 +52,7 @@ import {
   electricityDutyPct,
   electricityFixedChargeRate,
   electricityTariffRate,
+  formatUnits,
   inr,
   inr2,
   nextBillNumber,
@@ -271,16 +273,25 @@ function BillingPage() {
   // Manual slash serial (GBP/26-27/..) is your primary numbering — keep it.
   // Leave blank to auto-assign, or type the next manual number. Duplicates are blocked.
   const billNo = editingBillId || invoiceNo.trim() || nextManual || nextBill;
-  const duplicateRow = invoiceNo.trim()
-    ? (wb?.ledger ?? []).find((b) => (b["bill_id"] ?? "") === invoiceNo.trim())
-    : undefined;
+  const duplicateRows = invoiceNo.trim()
+    ? (wb?.ledger ?? []).filter((b) => (b["bill_id"] ?? "").trim() === invoiceNo.trim())
+    : [];
+  const duplicateRow = duplicateRows[0];
   // Same invoice number, same company (possibly a merged sibling client) is an
   // intentional update. Same number belonging to a DIFFERENT company must never
-  // be allowed — it used to overwrite that client's bill row.
-  const duplicateOtherClient =
-    duplicateRow !== undefined &&
-    selected !== undefined &&
-    !selected.clientIds.includes(duplicateRow["client_id"] ?? "");
+  // be allowed — it used to overwrite that client's bill row. Legacy rows with
+  // a blank/stale client_id are matched by company name, exactly like the server.
+  const duplicateOtherRow =
+    selected !== undefined
+      ? duplicateRows.find((row) => !rowBelongsToClient(row, selected))
+      : undefined;
+  const duplicateOtherClient = duplicateOtherRow !== undefined;
+  const billDisabledReason =
+    readings.length === 0
+      ? "This client has no meters yet. Add one in Tenant billing setup below to generate a bill."
+      : duplicateOtherClient
+        ? `Invoice ${invoiceNo.trim()} belongs to ${duplicateOtherRow?.["client_name"] || "another client"} — pick a different number to generate.`
+        : "";
 
   const profile = parkProfile(wb?.settings ?? {});
 
@@ -416,7 +427,7 @@ function BillingPage() {
         <div className="space-y-7">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard label="Billing clients" value={String(stats?.clients ?? 0)} />
-            <StatCard label="Units billed" value={String(stats?.units ?? 0)} />
+            <StatCard label="Units billed" value={formatUnits(stats?.units ?? 0)} />
             <StatCard label="Collected" value={inr(stats?.collected ?? 0)} tone="positive" />
             <StatCard
               label="Outstanding"
@@ -468,7 +479,13 @@ function BillingPage() {
                 <Select
                   value={clientId}
                   onValueChange={(v) => {
+                    // Switching client starts a fresh bill: a number left over
+                    // from editing another client would otherwise look like a
+                    // duplicate and keep the Generate button disabled.
                     setClientId(v);
+                    setEditingBillId("");
+                    setInvoiceNo("");
+                    setGeneratedBill(null);
                     setPresent({});
                     setPrevOverride({});
                     const c = clients.find((x) => x.clientId === v);
@@ -550,7 +567,7 @@ function BillingPage() {
                   {editingBillId
                     ? "Invoice number is locked while editing an existing bill."
                     : duplicateOtherClient
-                    ? `This number already belongs to ${duplicateRow?.["client_name"] || "another client"}. Generation is blocked — pick a different invoice number.`
+                    ? `This number already belongs to ${duplicateOtherRow?.["client_name"] || "another client"}. Generation is blocked — pick a different invoice number.`
                     : duplicateRow
                     ? "This invoice number already exists for this client — saving will update that bill."
                     : nextManual
@@ -639,7 +656,7 @@ function BillingPage() {
                             Total units consumed
                           </td>
                           <td className="px-3 py-2 text-right font-bold text-primary">
-                            {preview?.totalUnits ?? 0}
+                            {formatUnits(preview?.totalUnits ?? 0)}
                           </td>
                         </tr>
                       </tfoot>
@@ -735,7 +752,7 @@ function BillingPage() {
                   <div className="rounded-xl border border-border bg-muted/40 p-4">
                     <ul className="space-y-1.5 text-sm">
                       <Line
-                        label={`Units (${preview?.totalUnits ?? 0} × ₹${tariffRate}/unit)`}
+                        label={`Units (${formatUnits(preview?.totalUnits ?? 0)} × ₹${tariffRate}/unit)`}
                         value={inr2(preview?.energyCharge ?? 0)}
                       />
                       <Line label="Fixed charge" value={inr2(preview?.fixedCharge ?? 0)} />
@@ -889,6 +906,11 @@ function BillingPage() {
 
                       </Button>
                     )}
+                    {!saveBill.isPending && billDisabledReason && (
+                      <p className="mt-2 text-center text-xs text-muted-foreground">
+                        {billDisabledReason}
+                      </p>
+                    )}
                     {saveBill.isPending && <PendingSaveHint />}
                     {generatedBill && (
                       <div className="mt-3 rounded-lg border border-primary/25 bg-primary/5 p-3">
@@ -965,7 +987,7 @@ function BillingPage() {
                       {b.billId} · {b.clientName || "—"}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {b.billDate || "—"} · {b.totalUnits} units · {inr(b.total)} ·{" "}
+                      {b.billDate || "—"} · {formatUnits(b.totalUnits)} units · {inr(b.total)} ·{" "}
                       {b.paid ? "Paid" : b.partial ? `Partial · ${inr(b.balance)} due` : "Unpaid"}
                     </p>
                   </div>

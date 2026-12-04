@@ -1388,13 +1388,21 @@ function normalizeCompany(name: string | undefined): string {
  * A company occupying several labs can have several PowerClients rows; bills
  * are allowed to move between those sibling ids, but never between companies.
  */
-function sameBillingOwner(wb: Workbook, incomingClientId: string, rowClientId: string): boolean {
+function sameBillingOwner(
+  wb: Workbook,
+  incomingClientId: string,
+  rowClientId: string,
+  rowClientName?: string,
+): boolean {
   if (incomingClientId === rowClientId) return true;
   const incoming = wb.clients.find((c) => c["client_id"] === incomingClientId);
+  if (!incoming) return false;
   const owner = wb.clients.find((c) => c["client_id"] === rowClientId);
-  if (!incoming || !owner) return false;
   const incomingName = normalizeCompany(incoming["client_name"]);
-  return incomingName !== "" && incomingName === normalizeCompany(owner["client_name"]);
+  // Legacy rows can have a blank or stale client_id — fall back to the name
+  // stored on the bill row so the rightful owner can still update its invoice.
+  const ownerName = normalizeCompany(owner?.["client_name"] ?? rowClientName);
+  return incomingName !== "" && incomingName === ownerName;
 }
 
 export async function savePowerBill(input: PowerBillInput) {
@@ -1417,21 +1425,31 @@ async function savePowerBillLocked(id: string, input: PowerBillInput) {
   if (!client) throw new Error("Billing client not found.");
 
   const requested = (input.bill_id ?? "").trim();
-  const existing = requested
-    ? wb.ledger.find((b) => (b["bill_id"] ?? "") === requested)
-    : undefined;
+  // A number can (from old write races) appear on more than one row. Check
+  // every copy, not just the first: if ANY copy belongs to another company the
+  // number is off-limits, otherwise update the row that belongs to this client.
+  const matchingRows = requested
+    ? wb.ledger.filter((b) => (b["bill_id"] ?? "").trim() === requested)
+    : [];
+  const foreignRow = matchingRows.find(
+    (b) =>
+      !sameBillingOwner(
+        wb,
+        input.client_id,
+        (b["client_id"] ?? "").trim(),
+        b["client_name"] ?? "",
+      ),
+  );
 
   // Never mutate another company's invoice, even when its number was typed in
   // manually or came from a stale "next number" suggestion.
-  if (
-    existing &&
-    !sameBillingOwner(wb, input.client_id, existing["client_id"] ?? "")
-  ) {
+  if (foreignRow) {
     throw new Error(
-      `Invoice number ${requested} already belongs to ${existing["client_name"] || "another client"}. Pick a different number — nothing was saved.`,
+      `Invoice number ${requested} already belongs to ${foreignRow["client_name"] || "another client"}. Pick a different number — nothing was saved.`,
     );
   }
 
+  const existing = matchingRows[0];
   let billId = existing?.["bill_id"] ?? requested;
   if (!existing && billId === "") billId = allocateBillId(wb.ledger, input.bill_date);
 
@@ -1543,7 +1561,12 @@ async function savePowerBillLocked(id: string, input: PowerBillInput) {
           fresh.ledger.some(
             (b) =>
               (b["bill_id"] ?? "") === billId &&
-              sameBillingOwner(fresh, input.client_id, b["client_id"] ?? ""),
+              sameBillingOwner(
+                fresh,
+                input.client_id,
+                b["client_id"] ?? "",
+                b["client_name"] ?? "",
+              ),
           ),
         )
         .catch(() => false);
@@ -1736,7 +1759,12 @@ async function saveManualPowerEntryLocked(id: string, input: ManualPowerEntryInp
     : undefined;
   if (
     existing &&
-    !sameBillingOwner(wb, clientId, existing["client_id"] ?? "")
+    !sameBillingOwner(
+      wb,
+      clientId,
+      existing["client_id"] ?? "",
+      existing["client_name"] ?? "",
+    )
   ) {
     throw new Error(
       `Invoice number ${input.bill_id} already belongs to ${existing["client_name"] || "another client"}. Pick a different number — nothing was saved.`,
