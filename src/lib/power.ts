@@ -2,6 +2,7 @@
 import {
   computeBill,
   inr2,
+  ledgerInvoiceNo,
   num,
   parseMeters,
   parseReadings,
@@ -35,7 +36,10 @@ export type PowerClient = {
 };
 
 export type PowerBill = {
+  /** Unique internal row id — used for edit/delete/payments. */
   billId: string;
+  /** Printed invoice number; may repeat across different clients. */
+  invoiceNo: string;
   clientId: string;
   clientName: string;
   billDate: string;
@@ -161,7 +165,7 @@ export function powerBills(wb: Workbook): PowerBill[] {
     if (!kept || b.timestamp > kept.timestamp) byId.set(b.billId, b);
   }
   return [...byId.values()].sort((a, b) =>
-    (b.billDate + b.billId).localeCompare(a.billDate + a.billId),
+    (b.billDate + b.invoiceNo).localeCompare(a.billDate + a.invoiceNo),
   );
 }
 
@@ -214,6 +218,7 @@ function toBill(b: Row): PowerBill {
   const balance = Math.max(0, total - amountPaid);
   return {
     billId: b["bill_id"] ?? "",
+    invoiceNo: ledgerInvoiceNo(b),
     clientId: b["client_id"] ?? "",
     clientName: b["client_name"] ?? "",
     billDate,
@@ -346,7 +351,7 @@ export function powerBillMessage(bill: PowerBill, parkName: string): string {
   return [
     `*${parkName}* — Electricity bill`,
     "",
-    `Bill no: ${bill.billId}`,
+    `Bill no: ${bill.invoiceNo}`,
     `Client: ${bill.clientName}`,
     `Period: ${periodLabel(bill.periodFrom, bill.periodTo)} (${bill.days} days)`,
     `Units consumed: ${bill.totalUnits}`,
@@ -378,7 +383,7 @@ export function powerPaidMessage(bill: PowerBill, parkName: string): string {
     "",
     `${parkName} acknowledges your electricity payment with thanks.`,
     "",
-    `Bill no: ${bill.billId}`,
+    `Bill no: ${bill.invoiceNo}`,
     `Amount received: ${inr2(bill.total)}`,
     `Payment date: ${bill.paymentDate || "—"}`,
     `Mode: ${(bill.paymentMode || "—").toUpperCase()}${bill.txnRef ? ` · Ref ${bill.txnRef}` : ""}`,
@@ -389,7 +394,7 @@ export function powerPaidMessage(bill: PowerBill, parkName: string): string {
 
 export function powerLedgerCsv(bills: PowerBill[]): Record<string, string | number>[] {
   return bills.map((b) => ({
-    bill_id: b.billId,
+    bill_id: b.invoiceNo,
     client: b.clientName,
     bill_date: b.billDate,
     due_date: b.dueDate,

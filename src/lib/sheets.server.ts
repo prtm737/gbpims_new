@@ -993,8 +993,9 @@ async function migrateLedgerColumnOrder(
   const NEW = HEADERS.ledger;
   // Fast path: identical order, nothing to do.
   if (OLD.length === NEW.length && OLD.every((h, i) => h === NEW[i])) return;
+  const width = Math.max(OLD.length, NEW.length);
   const data = await sheetsApi<{ values?: string[][] }>(
-    `/spreadsheets/${spreadsheetId}/values/${TABS.ledger}!A1:${colLetter(OLD.length - 1)}5000`,
+    `/spreadsheets/${spreadsheetId}/values/${TABS.ledger}!A1:${colLetter(width - 1)}5000`,
   );
   const values = data.values ?? [];
   if (values.length < 2) return;
@@ -1006,6 +1007,10 @@ async function migrateLedgerColumnOrder(
     const obj: Record<string, string> = {};
     OLD.forEach((h, i) => {
       obj[h] = String(r[i] ?? "");
+    });
+    // Preserve appended columns (e.g. invoice_no) that older formats lack.
+    header.forEach((h, i) => {
+      if (h !== "" && !(h in obj)) obj[h] = String(r[i] ?? "");
     });
     return NEW.map((h) => obj[h] ?? "");
   });
@@ -1111,7 +1116,7 @@ export async function ensureWorkbook(
     // (rename failed) or nothing exists yet. Salvage the data either way.
     try {
       const old = await sheetsApi<{ values?: string[][] }>(
-        `/spreadsheets/${spreadsheetId}/values/PowerLedger!A1:AG5000`,
+        `/spreadsheets/${spreadsheetId}/values/PowerLedger!A1:${colLetter(HEADERS.ledger.length - 1)}5000`,
       );
       const values = old.values ?? [];
       if (values.length > 0) {

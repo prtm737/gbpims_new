@@ -7,7 +7,10 @@ import { billTerms, inr, monthLabel, parkProfile } from "./sheets-schema";
 
 export type PdfDoc = {
   kind: "invoice" | "receipt";
+  /** Printed document number (may repeat across clients). */
   docId: string;
+  /** Unique internal id used for the archive; falls back to docId. */
+  refId?: string;
   date: string;
   parkName: string;
   company: string;
@@ -164,7 +167,7 @@ export async function downloadPdf(doc: PdfDoc): Promise<void> {
       await archivePdfQuiet({
         kind: "receipt",
         month,
-        ref_id: doc.docId,
+        ref_id: doc.refId || doc.docId,
         label: doc.company,
         pdf_base64,
       });
@@ -249,7 +252,7 @@ function upiUri(o: PowerBillPdfOptions, bill: PowerBill): string {
     pn: o.accountName || o.parkName,
     am: String(bill.total),
     cu: "INR",
-    tn: `Electricity ${bill.billId}`,
+    tn: `Electricity ${bill.invoiceNo}`,
   });
   return `upi://pay?${params.toString()}`;
 }
@@ -353,7 +356,7 @@ async function buildPowerBill(bill: PowerBill, o: PowerBillPdfOptions) {
   pdf.line(M, 92, W - M, 92);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(13.5);
-  pdf.text(`INVOICE NO: ${bill.billId}`, W / 2, 118, { align: "center" });
+  pdf.text(`INVOICE NO: ${bill.invoiceNo}`, W / 2, 118, { align: "center" });
   pdf.setLineWidth(0.8);
   pdf.line(M, 132, W - M, 132);
 
@@ -732,7 +735,8 @@ function indianNumberWords(value: number): string {
 /** Month-foldered file name so downloads sort and archive per billing month. */
 export function powerBillFileName(bill: PowerBill): string {
   const month = (bill.monthKey || bill.billDate.slice(0, 7) || "undated").replace("-", "");
-  return `${BRAND.short}-electricity-${month}-${bill.billId}.pdf`;
+  const ref = (bill.invoiceNo || bill.billId).replace(/[\\/:*?"<>|]/g, "-");
+  return `${BRAND.short}-electricity-${month}-${ref}.pdf`;
 }
 
 

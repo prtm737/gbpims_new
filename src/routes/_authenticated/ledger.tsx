@@ -187,7 +187,7 @@ function LedgerPage() {
   function previewPower(bill: PowerBill) {
     const options = pdfOptions(bill);
     setPreview({
-      title: `Electricity bill ${bill.billId}`,
+      title: `Electricity bill ${bill.invoiceNo}`,
       subtitle: `${bill.clientName} · ${inr(bill.total)}`,
     });
     setBuilder(() => () => powerBillPdfUrl(bill, options));
@@ -302,7 +302,7 @@ function LedgerPage() {
       c.entries.push({
         key: `power:${b.billId}`,
         kind: "power",
-        ref: b.billId,
+        ref: b.invoiceNo,
         date: b.billDate,
         month: b.monthKey || b.billDate.slice(0, 7),
         note: `${b.totalUnits} units · ${periodLabel(b.periodFrom, b.periodTo)}`,
@@ -952,7 +952,7 @@ function LedgerPage() {
       <Dialog open={payBill !== null} onOpenChange={(open) => !open && setPayBill(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record payment · {payBill?.billId}</DialogTitle>
+            <DialogTitle>Record payment · {payBill?.invoiceNo}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs">

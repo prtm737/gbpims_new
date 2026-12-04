@@ -6,7 +6,8 @@ import { inr } from "./sheets-schema";
 export function billPdfDoc(due: DueRow, parkName: string): PdfDoc {
   return {
     kind: "invoice",
-    docId: due.id,
+    docId: due.invoiceNo || due.id,
+    refId: due.id,
     date: new Date().toLocaleDateString("en-IN"),
     parkName,
     company: due.company,
@@ -25,7 +26,7 @@ export function billPdfDoc(due: DueRow, parkName: string): PdfDoc {
     amount: due.amount,
     paid: due.paid,
     balance: due.balance,
-    note: `Bill reference ${due.id}. Kindly quote this reference while making the payment.`,
+    note: `Bill reference ${due.invoiceNo || due.id}. Kindly quote this reference while making the payment.`,
   };
 }
 

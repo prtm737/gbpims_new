@@ -139,6 +139,7 @@ export const HEADERS: Record<TabKey, string[]> = {
     "duty_pct",
     "surcharge_months",
     "txn_ref",
+    "invoice_no",
   ],
   settings: ["key", "value"],
   audit: [
@@ -314,6 +315,15 @@ export function num(value: string | undefined | null): number {
   // Strip Indian-style grouping commas ("12,34,567") before parsing.
   const n = Number(String(value).replace(/[,\s₹]/g, ""));
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * The invoice number printed on an electricity bill. `bill_id` is the unique
+ * internal row id; `invoice_no` is the manual serial and may repeat across
+ * clients. Older rows have no invoice_no, so they fall back to bill_id.
+ */
+export function ledgerInvoiceNo(row: Row): string {
+  return (row["invoice_no"] ?? "").trim() || (row["bill_id"] ?? "").trim();
 }
 
 /** paid | partial | overdue | pending, derived from amounts and the due date. */

@@ -507,7 +507,8 @@ export const savePowerBillFn = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
-        bill_id: z.string().trim().max(40).optional(),
+        bill_id: z.string().trim().max(160).optional(),
+        invoice_no: z.string().trim().max(80).optional(),
         client_id: z.string().trim().min(1).max(40),
         bill_date: z.string().trim().min(4).max(20),
         due_date: z.string().trim().min(4).max(20),
@@ -550,7 +551,7 @@ export const markPowerBillPaidFn = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
-        bill_id: z.string().trim().min(1).max(40),
+        bill_id: z.string().trim().min(1).max(160),
         payment_date: z.string().trim().min(4).max(20),
         payment_mode: z.string().trim().max(40).default("upi"),
         txn_ref: z.string().trim().max(80).optional(),
@@ -581,7 +582,8 @@ export const saveManualPowerEntryFn = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
-        bill_id: z.string().trim().max(60).optional(),
+        bill_id: z.string().trim().max(160).optional(),
+        invoice_no: z.string().trim().max(80).optional(),
         client_id: z.string().trim().max(40).optional(),
         incubatee_id: z.string().trim().max(40).optional(),
         bill_date: z.string().trim().min(4).max(20),
@@ -618,7 +620,7 @@ export const saveManualPowerEntryFn = createServerFn({ method: "POST" })
 export const deletePowerBillFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: unknown) =>
-    z.object({ bill_id: z.string().trim().min(1).max(40) }).parse(data),
+    z.object({ bill_id: z.string().trim().min(1).max(160) }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { deletePowerBill, requireRole } = await import("./gbp.server");

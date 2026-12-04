@@ -49,7 +49,7 @@ function ReportsPage() {
                 `gbp-dues-${new Date().toISOString().slice(0, 10)}.csv`,
                 data.s.dues.map((d) => ({
                   type: d.kind,
-                  id: d.id,
+                  id: d.invoiceNo,
                   company: d.company,
                   lab: d.labId,
                   month: d.month,

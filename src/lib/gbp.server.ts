@@ -13,6 +13,7 @@ import {
   computeBill,
   computeRentBill,
   gstEnabled,
+  ledgerInvoiceNo,
   nextBillNumber,
   nextInvoiceNo,
   nextManualBillNumber,
@@ -1251,7 +1252,10 @@ export async function importTenantClients() {
 }
 
 export type PowerBillInput = {
+  /** Unique internal row id when editing an existing bill. */
   bill_id?: string | undefined;
+  /** Printed invoice number; may repeat for different clients. */
+  invoice_no?: string | undefined;
   client_id: string;
   bill_date: string;
   due_date: string;
@@ -1345,9 +1349,23 @@ function bumpBillSerial(id: string): string {
   return `${prefix}${String(Number(digits) + 1).padStart(digits.length, "0")}`;
 }
 
-function allocateBillId(ledger: Row[], billDate: string): string {
-  const ids = ledger.map((b) => b["bill_id"] ?? "");
-  const taken = new Set(ids.filter((value) => value !== ""));
+/** All printed invoice numbers currently in the ledger (invoice_no or bill_id). */
+function invoiceNumbers(ledger: Row[]): string[] {
+  return ledger.map(ledgerInvoiceNo).filter((value) => value !== "");
+}
+
+function invoiceNoTaken(ledger: Row[], invoiceNo: string): boolean {
+  return ledger.some((row) => ledgerInvoiceNo(row) === invoiceNo);
+}
+
+/**
+ * Allocate the next printed invoice number. Allocation works on invoice
+ * numbers, not internal ids, so a duplicate manual serial cannot make the
+ * automatic series jump or repeat.
+ */
+function allocateInvoiceNo(ledger: Row[], billDate: string): string {
+  const ids = invoiceNumbers(ledger);
+  const taken = new Set(ids);
   let candidate =
     nextManualBillNumber(ids, billDate) ??
     nextBillNumber(ids, new Date(billDate || Date.now()).getFullYear());
@@ -1355,6 +1373,23 @@ function allocateBillId(ledger: Row[], billDate: string): string {
   while (taken.has(candidate) && guard < 1000) {
     candidate = bumpBillSerial(candidate);
     guard += 1;
+  }
+  return candidate;
+}
+
+/**
+ * Give a row its own internal id when its printed invoice number is already
+ * used by another client. The sheet's bill_id stays unique (so edit/delete/
+ * payments always hit exactly one row); invoice_no keeps the shared serial.
+ */
+function uniqueBillId(ledger: Row[], invoiceNo: string, clientId: string): string {
+  const taken = new Set(ledger.map((row) => (row["bill_id"] ?? "").trim()));
+  const base = `${invoiceNo}__${clientId}`;
+  let candidate = base;
+  let suffix = 2;
+  while (taken.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
   }
   return candidate;
 }
@@ -1416,6 +1451,7 @@ export async function savePowerBill(input: PowerBillInput) {
 }
 
 async function savePowerBillLocked(id: string, input: PowerBillInput) {
+  await writeTabHeaders(id, "ledger");
   // Always decide from the live sheet. A cached workbook can disagree with the
   // sheet about who owns an invoice number; trusting it is what let one
   // client's bill overwrite another's. A fresh read must fail loudly on a
@@ -1424,34 +1460,52 @@ async function savePowerBillLocked(id: string, input: PowerBillInput) {
   const client = wb.clients.find((c) => c["client_id"] === input.client_id);
   if (!client) throw new Error("Billing client not found.");
 
-  const requested = (input.bill_id ?? "").trim();
-  // A number can (from old write races) appear on more than one row. Check
-  // every copy, not just the first: if ANY copy belongs to another company the
-  // number is off-limits, otherwise update the row that belongs to this client.
-  const matchingRows = requested
-    ? wb.ledger.filter((b) => (b["bill_id"] ?? "").trim() === requested)
-    : [];
-  const foreignRow = matchingRows.find(
+  const requestedBillId = (input.bill_id ?? "").trim();
+  const requestedInvoiceNo = (input.invoice_no ?? "").trim();
+
+  // bill_id is the unique internal row id. Find the row the UI is editing by
+  // that id — never by the printed number, because another client may reuse it.
+  const editingRow = requestedBillId
+    ? wb.ledger.find((b) => (b["bill_id"] ?? "").trim() === requestedBillId)
+    : undefined;
+  if (
+    editingRow &&
+    !sameBillingOwner(
+      wb,
+      input.client_id,
+      (editingRow["client_id"] ?? "").trim(),
+      editingRow["client_name"] ?? "",
+    )
+  ) {
+    throw new Error("This bill belongs to another client. Nothing was saved.");
+  }
+
+  // Resolve the printed number. Older callers sent the invoice number in
+  // bill_id; keep accepting that shape so saved drafts still work.
+  let invoiceNo = requestedInvoiceNo;
+  if (!invoiceNo && editingRow) invoiceNo = ledgerInvoiceNo(editingRow);
+  if (!invoiceNo && requestedBillId && !editingRow) invoiceNo = requestedBillId;
+  if (!invoiceNo) invoiceNo = allocateInvoiceNo(wb.ledger, input.bill_date);
+
+  // Same client + same printed number is an intentional update. Same number
+  // for another client is a separate bill (manual serial numbers may repeat).
+  const existingByInvoice = wb.ledger.find(
     (b) =>
-      !sameBillingOwner(
+      ledgerInvoiceNo(b) === invoiceNo &&
+      sameBillingOwner(
         wb,
         input.client_id,
         (b["client_id"] ?? "").trim(),
         b["client_name"] ?? "",
       ),
   );
-
-  // Never mutate another company's invoice, even when its number was typed in
-  // manually or came from a stale "next number" suggestion.
-  if (foreignRow) {
-    throw new Error(
-      `Invoice number ${requested} already belongs to ${foreignRow["client_name"] || "another client"}. Pick a different number — nothing was saved.`,
-    );
+  const existing = editingRow ?? existingByInvoice;
+  let billId = (existing?.["bill_id"] ?? "").trim();
+  if (!billId) {
+    billId = invoiceNoTaken(wb.ledger, invoiceNo)
+      ? uniqueBillId(wb.ledger, invoiceNo, input.client_id)
+      : invoiceNo;
   }
-
-  const existing = matchingRows[0];
-  let billId = existing?.["bill_id"] ?? requested;
-  if (!existing && billId === "") billId = allocateBillId(wb.ledger, input.bill_date);
 
   // The engine may override the sanctioned load for this bill; fall back to the client profile.
   const connectedLoadKw =
@@ -1501,6 +1555,7 @@ async function savePowerBillLocked(id: string, input: PowerBillInput) {
 
   const row: Row = {
     bill_id: billId,
+    invoice_no: invoiceNo,
     client_id: input.client_id,
     client_name: client["client_name"] ?? "",
     bill_date: input.bill_date,
@@ -1593,7 +1648,7 @@ async function savePowerBillLocked(id: string, input: PowerBillInput) {
     }).catch(() => {}),
     sleep(8_000),
   ]);
-  return { billId, total: computed.total };
+  return { billId, invoiceNo, total: computed.total };
 }
 
 /**
@@ -1716,6 +1771,7 @@ async function ensureClientForTenant(wb: Workbook, incubateeId: string): Promise
  */
 export type ManualPowerEntryInput = {
   bill_id?: string | undefined;
+  invoice_no?: string | undefined;
   client_id?: string | undefined;
   incubatee_id?: string | undefined;
   bill_date: string;
@@ -1766,16 +1822,19 @@ async function saveManualPowerEntryLocked(id: string, input: ManualPowerEntryInp
       existing["client_name"] ?? "",
     )
   ) {
-    throw new Error(
-      `Invoice number ${input.bill_id} already belongs to ${existing["client_name"] || "another client"}. Pick a different number — nothing was saved.`,
-    );
+    throw new Error("This bill belongs to another client. Nothing was saved.");
   }
   const billId = existing?.["bill_id"] ?? deriveManualBillId(wb.ledger, input, clientId);
+  const invoiceNo =
+    (input.invoice_no ?? "").trim() ||
+    (existing ? ledgerInvoiceNo(existing) : "") ||
+    billId;
   const total = Math.max(0, input.total_amount);
   const priorPaid = num(existing?.["amount_paid"]);
 
   const row: Row = {
     bill_id: billId,
+    invoice_no: invoiceNo,
     client_id: clientId,
     client_name: client["client_name"] ?? "",
     bill_date: input.bill_date,
@@ -1823,7 +1882,7 @@ async function saveManualPowerEntryLocked(id: string, input: ManualPowerEntryInp
     amount: total,
     details: (input.remarks ?? "").trim() || "Manually entered bill",
   });
-  return { billId, total };
+  return { billId, invoiceNo, total };
 }
 
 export async function deletePowerBill(billId: string) {

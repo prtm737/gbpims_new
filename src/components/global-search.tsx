@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { inr, num, type Workbook } from "@/lib/sheets-schema";
+import { inr, ledgerInvoiceNo, num, type Workbook } from "@/lib/sheets-schema";
 import { cn } from "@/lib/utils";
 
 type Hit = {
@@ -70,13 +70,14 @@ function searchWorkbook(wb: Workbook, term: string): Hit[] {
     }
   }
   for (const b of wb.ledger) {
-    if (match(b["bill_id"], b["client_name"], b["bill_date"])) {
+    const invoiceNo = ledgerInvoiceNo(b);
+    if (match(invoiceNo, b["bill_id"], b["client_name"], b["bill_date"])) {
       const paid = num(b["amount_paid"]);
       const total = num(b["total_amount"]);
       hits.push({
         id: `p-${b["bill_id"]}`,
         kind: "electricity",
-        title: `${b["bill_id"]} · ${b["client_name"]}`,
+        title: `${invoiceNo} · ${b["client_name"]}`,
         subtitle: `${b["bill_date"]} · ${b["total_units"]} units`,
         right:
           inr(total) +

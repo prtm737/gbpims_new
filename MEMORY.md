@@ -59,6 +59,30 @@ push, no rebase/squash of pushed commits).
   `src/lib/lovable-error-reporting.ts`.
 
 ## Changelog
+### 2026-12-04 — Electricity invoices: allow the same manual serial for different clients
+- Root cause: `bill_id` was both the printed invoice number and the unique row
+  identity. Reusing a manual serial for another client either overwrote that
+  client's bill or was blocked by the duplicate-owner guard.
+- Fix: added `invoice_no` to the electricity ledger headers. `bill_id` remains
+  the unique internal id used by edit/delete/payments/PDF archive; `invoice_no`
+  is the printed manual serial and may repeat across clients.
+  - `savePowerBillLocked` finds the edit row by internal `bill_id`, finds a
+    same-client row by displayed `invoice_no`, and otherwise appends. If the
+    printed number is already used by another client it allocates a unique
+    internal id (`<invoiceNo>__<clientId>`, suffixed on collision).
+  - Auto-allocation now scans displayed invoice numbers, not internal ids, so
+    reused manual serials do not disturb the automatic series.
+  - UI duplicate guard is now informational; different clients are allowed,
+    same client updates that bill. `bill_id` validators raised to 160 chars.
+  - Billing list, ledger, tenant detail, global search, PDFs, WhatsApp messages,
+    CSV exports and due PDFs display `invoiceNo`; row operations still use
+    `billId`. Payments keep the internal `billId` as `ref_id`.
+- Backward compatible: old rows fall back to `bill_id` via `ledgerInvoiceNo`.
+  The manual ledger-column formatter now preserves appended columns (so an
+  explicit "Format workbook" no longer wipes `invoice_no`).
+- Gotcha: do not use the printed invoice number as a database key — the same
+  serial can legitimately exist for multiple clients.
+
 ### 2026-12-04 — Electricity billing: disabled Generate button + noisy unit decimals
 - "Generate bill" could stay disabled after editing a bill and then switching
   client: `invoiceNo`/`editingBillId` were not reset, so the old invoice number

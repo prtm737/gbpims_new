@@ -102,7 +102,7 @@ export function ManualPowerEntryDialog({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{edit ? `Edit ${edit.billId}` : "Manual electricity entry"}</DialogTitle>
+          <DialogTitle>{edit ? `Edit ${edit.invoiceNo}` : "Manual electricity entry"}</DialogTitle>
           <DialogDescription>
             {edit
               ? "Update the recorded figures for this ledger entry."

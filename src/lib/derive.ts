@@ -5,6 +5,7 @@ import {
   grossRent,
   inr,
   daysUntil,
+  ledgerInvoiceNo,
   leaseReminderDays,
   leaseState,
   type LeaseState,
@@ -81,7 +82,10 @@ export function companyName(wb: Workbook, incubateeId: string): string {
 }
 
 export type DueRow = {
+  /** Unique internal id — used for payment references and row keys. */
   id: string;
+  /** Printed invoice/bill number; may repeat across clients. */
+  invoiceNo: string;
   kind: "rent" | "electricity";
   incubateeId: string;
   company: string;
@@ -104,6 +108,7 @@ export function dueRows(wb: Workbook): DueRow[] {
     const paid = num(r["amount_paid"]);
     return {
       id: r["invoice_id"] ?? "",
+      invoiceNo: r["invoice_no"] || r["invoice_id"] || "",
       kind: "rent" as const,
       incubateeId: r["incubatee_id"] ?? "",
       company: companyName(wb, r["incubatee_id"] ?? ""),
@@ -132,6 +137,7 @@ export function dueRows(wb: Workbook): DueRow[] {
       const incubateeId = client?.["incubatee_id"] ?? "";
       return {
         id: r["bill_id"] ?? "",
+        invoiceNo: ledgerInvoiceNo(r),
         kind: "electricity" as const,
         incubateeId,
         company: r["client_name"] || companyName(wb, incubateeId),

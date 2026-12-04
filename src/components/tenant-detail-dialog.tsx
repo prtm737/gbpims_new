@@ -16,7 +16,7 @@ import { downloadPowerBillPdf, powerBillPdfUrl } from "@/lib/pdf";
 import { downloadRentInvoicePdf, rentInvoicePdfUrl } from "@/lib/pdf-rent";
 import { powerBills, powerClients } from "@/lib/power";
 import { rentInvoicePdfData, rentInvoiceViews } from "@/lib/rent-invoices";
-import { billTerms, dateLabel, inr, monthLabel, num, parkProfile, periodLabel, type Row, type Workbook } from "@/lib/sheets-schema";
+import { billTerms, dateLabel, inr, ledgerInvoiceNo, monthLabel, num, parkProfile, periodLabel, type Row, type Workbook } from "@/lib/sheets-schema";
 
 /** Everything the park holds on one tenant: lease, invoices, bills and receipts. */
 export function TenantDetailDialog({
@@ -53,6 +53,14 @@ export function TenantDetailDialog({
   const powerDue = Math.max(0, powerBilled - powerPaid);
   const totalPending = rentDue + powerDue;
 
+  // Payments store the unique internal bill_id; show the printed number.
+  const receiptRef = (p: Row) => {
+    const ref = p["ref_id"] ?? "";
+    if ((p["type"] ?? "") !== "electricity") return ref;
+    const bill = wb.ledger.find((b) => (b["bill_id"] ?? "") === ref);
+    return bill ? ledgerInvoiceNo(bill) : ref;
+  };
+
   // Month-wise ledger: every rent invoice, electricity bill and receipt grouped by month.
   type Entry = { date: string; kind: string; ref: string; detail: string; amount: number; status: string };
   const monthOf = (d: string) => (d || "").slice(0, 7) || "unknown";
@@ -77,7 +85,7 @@ export function TenantDetailDialog({
     push(monthOf(b.billDate), {
       date: b.billDate,
       kind: "Electricity",
-      ref: b.billId,
+      ref: b.invoiceNo,
       detail: `${b.totalUnits} units · billed ${inr(b.total)} · paid ${inr(b.amountPaid)}`,
       amount: b.balance,
       status: b.paid ? "paid" : b.amountPaid > 0 ? "partial" : "unpaid",
@@ -88,7 +96,7 @@ export function TenantDetailDialog({
       date: p["date"] ?? "",
       kind: "Receipt",
       ref: p["payment_id"] ?? "",
-      detail: `${p["type"] ?? ""} ${p["ref_id"] ?? ""} · ${p["mode"] ?? ""}`.trim(),
+      detail: `${p["type"] ?? ""} ${receiptRef(p)} · ${p["mode"] ?? ""}`.trim(),
       amount: -num(p["amount"]),
       status: "received",
     }),
@@ -121,7 +129,7 @@ export function TenantDetailDialog({
 
   function previewElectricityBill(bill: (typeof bills)[number]) {
     const options = powerOptions(bill);
-    setPreview({ title: `Electricity bill ${bill.billId}`, subtitle: `${bill.clientName} · ${inr(bill.total)}` });
+    setPreview({ title: `Electricity bill ${bill.invoiceNo}`, subtitle: `${bill.clientName} · ${inr(bill.total)}` });
     setBuilder(() => () => powerBillPdfUrl(bill, options));
     setDownloader(() => () => void downloadPowerBillPdf(bill, options));
   }
@@ -228,7 +236,7 @@ export function TenantDetailDialog({
                   {bills.map((b) => (
                     <BillCard
                       key={b.billId}
-                      title={b.billId}
+                      title={b.invoiceNo}
                       meta={`${periodLabel(b.periodFrom, b.periodTo)} · ${b.totalUnits} units${b.manual ? " · manual" : ""}`}
                       amount={b.total}
                       paid={b.amountPaid}
@@ -251,7 +259,7 @@ export function TenantDetailDialog({
                   rows={receipts.map((p) => [
                     p["payment_id"] ?? "",
                     p["date"] ?? "",
-                    p["ref_id"] ?? "",
+                    receiptRef(p),
                     p["type"] ?? "",
                     inr(num(p["amount"])),
                     p["mode"] ?? "",

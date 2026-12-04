@@ -55,6 +55,7 @@ import {
   formatUnits,
   inr,
   inr2,
+  ledgerInvoiceNo,
   nextBillNumber,
   nextManualBillNumber,
   num,
@@ -134,7 +135,7 @@ function BillingPage() {
   );
   const saveBill = useSheetMutation(
     useServerFn(savePowerBillFn),
-    (out) => `Bill ${out.billId} generated · ${inr(out.total)}`,
+    (out) => `Bill ${out.invoiceNo} generated · ${inr(out.total)}`,
   );
   const removeBill = useSheetMutation(useServerFn(deletePowerBillFn), "Electricity bill deleted");
 
@@ -160,6 +161,7 @@ function BillingPage() {
   const [billSearch, setBillSearch] = useState("");
   const [showClientSetup, setShowClientSetup] = useState(false);
   const [editingBillId, setEditingBillId] = useState("");
+  const [editingInvoiceNo, setEditingInvoiceNo] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<DeleteTarget | null>(null);
 
 
@@ -263,35 +265,36 @@ function BillingPage() {
 
   const nextBill = wb
     ? nextBillNumber(
-        wb.ledger.map((b) => b["bill_id"] ?? ""),
+        wb.ledger.map(ledgerInvoiceNo),
         new Date(billDate || Date.now()).getFullYear(),
       )
     : "GBP-0000";
   const nextManual = wb
-    ? nextManualBillNumber(wb.ledger.map((b) => b["bill_id"] ?? ""), billDate)
+    ? nextManualBillNumber(wb.ledger.map(ledgerInvoiceNo), billDate)
     : null;
-  // Manual slash serial (GBP/26-27/..) is your primary numbering — keep it.
-  // Leave blank to auto-assign, or type the next manual number. Duplicates are blocked.
-  const billNo = editingBillId || invoiceNo.trim() || nextManual || nextBill;
+  // Manual slash serial (GBP/26-27/..) is the primary numbering. Leave blank
+  // to auto-assign, or type the next manual number. The same printed number is
+  // allowed for different clients; same-client means update that bill.
+  const billNo = editingInvoiceNo || invoiceNo.trim() || nextManual || nextBill;
   const duplicateRows = invoiceNo.trim()
-    ? (wb?.ledger ?? []).filter((b) => (b["bill_id"] ?? "").trim() === invoiceNo.trim())
+    ? (wb?.ledger ?? []).filter(
+        (b) =>
+          ledgerInvoiceNo(b) === invoiceNo.trim() &&
+          (b["bill_id"] ?? "").trim() !== editingBillId,
+      )
     : [];
-  const duplicateRow = duplicateRows[0];
-  // Same invoice number, same company (possibly a merged sibling client) is an
-  // intentional update. Same number belonging to a DIFFERENT company must never
-  // be allowed — it used to overwrite that client's bill row. Legacy rows with
-  // a blank/stale client_id are matched by company name, exactly like the server.
   const duplicateOtherRow =
     selected !== undefined
       ? duplicateRows.find((row) => !rowBelongsToClient(row, selected))
       : undefined;
-  const duplicateOtherClient = duplicateOtherRow !== undefined;
+  const duplicateSameClientRow =
+    selected !== undefined
+      ? duplicateRows.find((row) => rowBelongsToClient(row, selected))
+      : undefined;
   const billDisabledReason =
     readings.length === 0
       ? "This client has no meters yet. Add one in Tenant billing setup below to generate a bill."
-      : duplicateOtherClient
-        ? `Invoice ${invoiceNo.trim()} belongs to ${duplicateOtherRow?.["client_name"] || "another client"} — pick a different number to generate.`
-        : "";
+      : "";
 
   const profile = parkProfile(wb?.settings ?? {});
 
@@ -311,7 +314,7 @@ function BillingPage() {
   function previewGeneratedBill(bill: PowerBill) {
     const options = powerPdfOptions(bill);
     setPdfPreview({
-      title: `Electricity bill ${bill.billId}`,
+      title: `Electricity bill ${bill.invoiceNo}`,
       subtitle: `${bill.clientName} · ${inr(bill.total)}`,
     });
     setPdfBuilder(() => () => powerBillPdfUrl(bill, options));
@@ -325,8 +328,9 @@ function BillingPage() {
       clients.find((c) => c.clientId === bill.clientId || c.clientIds.includes(bill.clientId)) ??
       selected;
     setEditingBillId(bill.billId);
+    setEditingInvoiceNo(bill.invoiceNo);
     setClientId(owner?.clientId ?? bill.clientId);
-    setInvoiceNo(bill.billId);
+    setInvoiceNo(bill.invoiceNo);
     setBillDate(bill.billDate || today());
     setDueDate(bill.dueDate || plusDays(10));
     setPeriodFrom(bill.periodFrom || plusDays(-31));
@@ -358,6 +362,7 @@ function BillingPage() {
 
   function cancelBillEdit() {
     setEditingBillId("");
+    setEditingInvoiceNo("");
     setInvoiceNo("");
     setPresent({});
     setPrevOverride({});
@@ -410,7 +415,10 @@ function BillingPage() {
     const q = billSearch.trim().toLowerCase();
     return allBills
       .filter((b) => !b.manual)
-      .filter((b) => !q || `${b.billId} ${b.clientName}`.toLowerCase().includes(q))
+      .filter(
+        (b) =>
+          !q || `${b.invoiceNo} ${b.billId} ${b.clientName}`.toLowerCase().includes(q),
+      )
       .slice(0, 200);
   }, [allBills, billSearch]);
 
@@ -445,7 +453,7 @@ function BillingPage() {
             </div>
             {editingBillId && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-sm">
-                <span className="font-medium">Editing generated bill {editingBillId}</span>
+                <span className="font-medium">Editing generated bill {editingInvoiceNo || editingBillId}</span>
                 <Button size="sm" variant="outline" onClick={cancelBillEdit}>
                   Cancel edit
                 </Button>
@@ -479,11 +487,11 @@ function BillingPage() {
                 <Select
                   value={clientId}
                   onValueChange={(v) => {
-                    // Switching client starts a fresh bill: a number left over
-                    // from editing another client would otherwise look like a
-                    // duplicate and keep the Generate button disabled.
+                    // Switching client starts a fresh bill: clear any number
+                    // left over from editing the previous client's bill.
                     setClientId(v);
                     setEditingBillId("");
+                    setEditingInvoiceNo("");
                     setInvoiceNo("");
                     setGeneratedBill(null);
                     setPresent({});
@@ -566,13 +574,15 @@ function BillingPage() {
                 <p className="mt-1 text-xs text-muted-foreground">
                   {editingBillId
                     ? "Invoice number is locked while editing an existing bill."
-                    : duplicateOtherClient
-                    ? `This number already belongs to ${duplicateOtherRow?.["client_name"] || "another client"}. Generation is blocked — pick a different invoice number.`
-                    : duplicateRow
-                    ? "This invoice number already exists for this client — saving will update that bill."
-                    : nextManual
-                    ? `Your manual serial — next is ${nextManual}. Type it, or leave blank to auto-use ${nextManual}.`
-                    : `Leave blank to auto-use ${nextBill}.`}
+                    : duplicateOtherRow && duplicateSameClientRow
+                      ? `This number is also used by ${duplicateOtherRow["client_name"] || "another client"}; saving will update this client's existing bill.`
+                      : duplicateOtherRow
+                        ? `This number is also used by ${duplicateOtherRow["client_name"] || "another client"} — it will be saved as a separate bill for this client.`
+                        : duplicateSameClientRow
+                          ? "This invoice number already exists for this client — saving will update that bill."
+                          : nextManual
+                            ? `Your manual serial — next is ${nextManual}. Type it, or leave blank to auto-use ${nextManual}.`
+                            : `Leave blank to auto-use ${nextBill}.`}
                 </p>
               </div>
               <div>
@@ -778,15 +788,12 @@ function BillingPage() {
                     {writable && (
                       <Button
                         className="mt-3 w-full"
-                        disabled={
-                          saveBill.isPending ||
-                          readings.length === 0 ||
-                          duplicateOtherClient
-                        }
+                        disabled={saveBill.isPending || readings.length === 0}
                         onClick={() => {
                           if (!preview) return;
                           const billSnapshot: PowerBill = {
-                            billId: billNo,
+                            billId: editingBillId,
+                            invoiceNo: billNo,
                             clientId: selected.clientId,
                             clientName: selected.name,
                             billDate,
@@ -825,10 +832,9 @@ function BillingPage() {
                           };
                           saveBill.mutate(
                             {
-                               data: {
-                                 ...(editingBillId || invoiceNo.trim()
-                                   ? { bill_id: editingBillId || invoiceNo.trim() }
-                                   : {}),
+                              data: {
+                                ...(editingBillId ? { bill_id: editingBillId } : {}),
+                                ...(invoiceNo.trim() ? { invoice_no: invoiceNo.trim() } : {}),
                                 client_id: selected.clientId,
                                 bill_date: billDate,
                                 due_date: dueDate,
@@ -856,6 +862,7 @@ function BillingPage() {
                                 const finalBill: PowerBill = {
                                   ...billSnapshot,
                                   billId: out.billId,
+                                  invoiceNo: out.invoiceNo ?? billSnapshot.invoiceNo,
                                   total: out.total,
                                   balance: out.total,
                                 };
@@ -863,8 +870,9 @@ function BillingPage() {
                                 setPresent({});
                                 setPrevOverride({});
                                 setArrearsInput("");
-                                  setEditingBillId("");
-                                  setInvoiceNo("");
+                                setEditingBillId("");
+                                setEditingInvoiceNo("");
+                                setInvoiceNo("");
                                 // Store the PDF in the month-wise archive the
                                 // moment the bill is generated.
                                 void (async () => {
@@ -901,7 +909,7 @@ function BillingPage() {
                             ? "Updating…"
                             : "Generating…"
                           : editingBillId
-                            ? `Update ${editingBillId}`
+                            ? `Update ${editingInvoiceNo || editingBillId}`
                             : `Generate ${billNo}`}
 
                       </Button>
@@ -915,7 +923,7 @@ function BillingPage() {
                     {generatedBill && (
                       <div className="mt-3 rounded-lg border border-primary/25 bg-primary/5 p-3">
                         <p className="text-sm font-semibold text-foreground">
-                          {generatedBill.billId} saved in the electricity ledger
+                          {generatedBill.invoiceNo} saved in the electricity ledger
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Download it now or access it any time from Ledger → Electricity.
@@ -984,7 +992,7 @@ function BillingPage() {
                 <div key={b.billId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
                     <p className="truncate font-semibold">
-                      {b.billId} · {b.clientName || "—"}
+                      {b.invoiceNo} · {b.clientName || "—"}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
                       {b.billDate || "—"} · {formatUnits(b.totalUnits)} units · {inr(b.total)} ·{" "}
@@ -1011,10 +1019,10 @@ function BillingPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={`Delete ${b.billId}`}
+                        aria-label={`Delete ${b.invoiceNo}`}
                         onClick={() =>
                           setConfirmDelete({
-                            title: `electricity bill ${b.billId}`,
+                            title: `electricity bill ${b.invoiceNo}`,
                             code: b.billId,
                             impact: [
                               `${b.clientName || "Client"} · ${b.billDate || "undated"}`,
